@@ -729,7 +729,7 @@
     {
       "type": "timeseries",
       "title": "Consumo (Notification)",
-      "description": "Mensagens consumidas e falhas de consumo (por minuto). Falhas só aparecem após a primeira.",
+      "description": "Mensagens consumidas e falhas de consumo por tipo de exceção (por minuto). Cada retry conta como uma falha. As séries de falha só existem depois da primeira.",
       "id": 14,
       "gridPos": {
         "x": 12,
@@ -756,8 +756,8 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (messaging_masstransit_destination) (rate(messaging_masstransit_consume_errors_ea_total[$__rate_interval])) * 60",
-          "legendFormat": "falhas {{messaging_masstransit_destination}}",
+          "expr": "sum by (messaging_masstransit_destination, messaging_masstransit_exception_type) (rate(messaging_masstransit_consume_errors_ea_total[$__rate_interval])) * 60",
+          "legendFormat": "falhas {{messaging_masstransit_destination}} ({{messaging_masstransit_exception_type}})",
           "refId": "B"
         }
       ],
