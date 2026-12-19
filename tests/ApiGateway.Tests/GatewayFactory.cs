@@ -30,6 +30,8 @@ public sealed class GatewayFactory : WebApplicationFactory<Program>
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
+        builder.UseSetting("OpenTelemetry:OtlpEndpoint", string.Empty); // testes não exportam telemetria
+
         builder.ConfigureServices(services =>
         {
             services.RemoveAll<IForwarderHttpClientFactory>();

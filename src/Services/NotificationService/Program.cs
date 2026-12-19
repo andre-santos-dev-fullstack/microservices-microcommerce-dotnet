@@ -2,8 +2,11 @@ using NotificationService;
 using NotificationService.Email;
 using NotificationService.Messaging;
 using NotificationService.Notifications;
+using NotificationService.Observability;
 
 var builder = WebApplication.CreateBuilder(args);
+
+builder.AddObservability();
 
 builder.Services.AddHealthChecks();
 builder.Services.AddSingleton<INotificationStore, InMemoryNotificationStore>();

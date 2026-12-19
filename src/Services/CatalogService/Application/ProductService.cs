@@ -6,7 +6,7 @@ namespace CatalogService.Application;
 /// Casos de uso do catálogo. Orquestra domínio e persistência;
 /// as regras de negócio ficam na entidade <see cref="Product"/>.
 /// </summary>
-public sealed class ProductService(IProductRepository repository, ILogger<ProductService> logger)
+public sealed class ProductService(IProductRepository repository, CatalogMetrics metrics, ILogger<ProductService> logger)
 {
     public const int MaxPageSize = 100;
 
@@ -17,6 +17,7 @@ public sealed class ProductService(IProductRepository repository, ILogger<Produc
         repository.Add(product);
         await repository.SaveChangesAsync(cancellationToken);
 
+        metrics.ProductCreated();
         logger.LogInformation("Produto {ProductId} cadastrado: {ProductName}", product.Id, product.Name);
 
         return ProductResponse.FromEntity(product);

@@ -32,6 +32,7 @@ public sealed class OrderApiFactory : WebApplicationFactory<Program>
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         builder.UseSetting("Database:ApplyMigrationsOnStartup", "false");
+        builder.UseSetting("OpenTelemetry:OtlpEndpoint", string.Empty); // testes não exportam telemetria
 
         builder.ConfigureServices(services =>
         {

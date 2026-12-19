@@ -2,8 +2,11 @@ using OrderService;
 using OrderService.Api;
 using OrderService.Application;
 using OrderService.Infrastructure;
+using OrderService.Observability;
 
 var builder = WebApplication.CreateBuilder(args);
+
+builder.AddObservability();
 
 builder.Services.AddControllers();
 builder.Services.AddEndpointsApiExplorer();

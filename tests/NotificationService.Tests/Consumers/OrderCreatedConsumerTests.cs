@@ -1,5 +1,7 @@
+using System.Diagnostics.Metrics;
 using MassTransit;
 using MassTransit.Testing;
+using Microsoft.Extensions.Diagnostics.Metrics.Testing;
 using MicroCommerce.Contracts.Orders;
 using Microsoft.Extensions.DependencyInjection;
 using NotificationService.Consumers;
@@ -24,6 +26,8 @@ public sealed class OrderCreatedConsumerTests : IAsyncLifetime
     {
         _provider = new ServiceCollection()
             .AddLogging()
+            .AddMetrics()
+            .AddSingleton<NotificationMetrics>()
             .AddSingleton<IEmailSender>(_emailSender)
             .AddSingleton<INotificationStore>(_store)
             .AddMassTransitTestHarness(bus => bus.AddConsumer<OrderCreatedConsumer, OrderCreatedConsumerDefinition>())
@@ -38,6 +42,8 @@ public sealed class OrderCreatedConsumerTests : IAsyncLifetime
     [Fact]
     public async Task Consume_SendsEmailAndRecordsNotification()
     {
+        using var sent = Collector<long>("microcommerce.notifications.sent");
+        using var duration = Collector<double>("microcommerce.notifications.processing.duration");
         var message = NewEvent(total: 1234.5m);
 
         await _harness.Bus.Publish(message);
@@ -53,11 +59,16 @@ public sealed class OrderCreatedConsumerTests : IAsyncLifetime
         var record = Assert.Single(_store.GetRecent(10));
         Assert.Equal(message.EventId, record.EventId);
         Assert.Equal(message.CorrelationId, record.CorrelationId);
+
+        Assert.Equal(1, Sum(sent));
+        Assert.Equal("sent", Assert.Single(duration.GetMeasurementSnapshot()).Tags["outcome"]);
     }
 
     [Fact]
     public async Task Consume_SameEventTwice_SendsOnlyOneEmail()
     {
+        using var sent = Collector<long>("microcommerce.notifications.sent");
+        using var duplicates = Collector<long>("microcommerce.notifications.duplicates_ignored");
         var message = NewEvent();
 
         // Simula a redelivery de "pelo menos uma vez": a mesma mensagem chega duas vezes.
@@ -70,11 +81,15 @@ public sealed class OrderCreatedConsumerTests : IAsyncLifetime
 
         Assert.Single(_emailSender.Sent);
         Assert.Single(_store.GetRecent(10));
+        Assert.Equal(1, Sum(sent));
+        Assert.Equal(1, Sum(duplicates));
     }
 
     [Fact]
     public async Task Consume_WhenEmailFailsOnce_RetriesAndSucceeds()
     {
+        using var sent = Collector<long>("microcommerce.notifications.sent");
+        using var failed = Collector<long>("microcommerce.notifications.failed");
         _emailSender.FailuresBeforeSuccess = 1;
         var message = NewEvent();
 
@@ -84,11 +99,15 @@ public sealed class OrderCreatedConsumerTests : IAsyncLifetime
         Assert.Equal(2, _emailSender.Attempts);
         Assert.Single(_store.GetRecent(10));
         Assert.False(await _harness.Published.Any<Fault<OrderCreated>>());
+        Assert.Equal(1, Sum(failed));
+        Assert.Equal(1, Sum(sent));
     }
 
     [Fact]
     public async Task Consume_WhenEmailAlwaysFails_ExhaustsRetriesAndFaults()
     {
+        using var sent = Collector<long>("microcommerce.notifications.sent");
+        using var failed = Collector<long>("microcommerce.notifications.failed");
         _emailSender.FailuresBeforeSuccess = int.MaxValue;
         var message = NewEvent();
 
@@ -101,7 +120,16 @@ public sealed class OrderCreatedConsumerTests : IAsyncLifetime
 
         // A reserva foi liberada: uma reentrega futura (ex.: reprocessar a _error) ainda pode notificar.
         Assert.True(_store.TryBeginProcessing(message.EventId));
+
+        // Cada tentativa que falha conta; nenhuma notificação enviada.
+        Assert.Equal(4, Sum(failed));
+        Assert.Equal(0, Sum(sent));
     }
+
+    private MetricCollector<T> Collector<T>(string instrument) where T : struct =>
+        new(_provider.GetRequiredService<IMeterFactory>(), NotificationMetrics.MeterName, instrument);
+
+    private static long Sum(MetricCollector<long> collector) => collector.GetMeasurementSnapshot().Sum(m => m.Value);
 
     private static OrderCreated NewEvent(decimal total = 99.9m) => new(
         EventId: Guid.NewGuid(),

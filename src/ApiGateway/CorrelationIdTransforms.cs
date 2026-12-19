@@ -23,6 +23,10 @@ internal static class CorrelationIdTransforms
                 transform.ProxyRequest.Headers.TryAddWithoutValidation(HeaderName, correlationId);
 
             transform.HttpContext.Items[HeaderName] = correlationId;
+
+            // Liga o CorrelationId ao trace: no Tempo, ele vira um atributo pesquisável do span.
+            System.Diagnostics.Activity.Current?.SetTag("correlation.id", correlationId);
+
             return ValueTask.CompletedTask;
         });
 

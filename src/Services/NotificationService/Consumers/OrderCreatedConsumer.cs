@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 using MassTransit;
 using MicroCommerce.Contracts.Orders;
@@ -13,6 +14,7 @@ namespace NotificationService.Consumers;
 public sealed class OrderCreatedConsumer(
     INotificationStore store,
     IEmailSender emailSender,
+    NotificationMetrics metrics,
     ILogger<OrderCreatedConsumer> logger) : IConsumer<OrderCreated>
 {
     // Formato explícito: o projeto usa InvariantGlobalization, sem dados de cultura pt-BR.
@@ -27,6 +29,14 @@ public sealed class OrderCreatedConsumer(
     public async Task Consume(ConsumeContext<OrderCreated> context)
     {
         var message = context.Message;
+        var startedAt = Stopwatch.GetTimestamp();
+
+        // Filho do span de consumo do MassTransit, que por sua vez continua o trace do pedido.
+        using var activity = NotificationTelemetry.ActivitySource.StartActivity("notification.process");
+        activity?.SetTag("messaging.message.id", message.EventId.ToString());
+        activity?.SetTag("order.id", message.OrderId.ToString());
+        activity?.SetTag("correlation.id", message.CorrelationId.ToString());
+        activity?.SetTag("notification.attempt", context.GetRetryAttempt() + 1);
 
         using var _ = logger.BeginScope(
             "CorrelationId:{CorrelationId} EventId:{EventId} OrderId:{OrderId}",
@@ -37,6 +47,8 @@ public sealed class OrderCreatedConsumer(
 
         if (!store.TryBeginProcessing(message.EventId))
         {
+            metrics.DuplicateIgnored();
+            activity?.SetTag("notification.duplicate", true);
             logger.LogInformation("Evento {EventId} já processado; ignorado para não duplicar a notificação", message.EventId);
             return;
         }
@@ -50,12 +62,15 @@ public sealed class OrderCreatedConsumer(
                 message.EventId, message.OrderId, email.To, email.Subject,
                 message.TotalAmount, message.CorrelationId, DateTime.UtcNow));
 
+            metrics.NotificationSent(Stopwatch.GetElapsedTime(startedAt));
             logger.LogInformation("Notificação do pedido {OrderId} concluída", message.OrderId);
         }
         catch (Exception ex)
         {
             // Libera o evento para a próxima tentativa; a exceção segue para a política de retry.
             store.ReleaseProcessing(message.EventId);
+            metrics.NotificationFailed(Stopwatch.GetElapsedTime(startedAt));
+            activity?.SetStatus(ActivityStatusCode.Error, ex.Message);
             logger.LogWarning(ex, "Falha ao notificar o pedido {OrderId}", message.OrderId);
             throw;
         }

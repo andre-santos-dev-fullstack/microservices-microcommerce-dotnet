@@ -3,6 +3,8 @@ using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 
 var builder = WebApplication.CreateBuilder(args);
 
+builder.AddObservability();
+
 // CORS centralizado: só o gateway é exposto ao navegador; os serviços internos não precisam de política própria.
 var allowedOrigins = builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>() ?? [];
 builder.Services.AddCors(options => options.AddDefaultPolicy(policy => policy
@@ -23,9 +25,10 @@ var app = builder.Build();
 app.UseCors();
 
 // Mesmo contrato dos serviços. O gateway não tem dependências próprias: live e ready respondem igual.
-app.MapHealthChecks("/health/live", new HealthCheckOptions { Predicate = _ => false });
-app.MapHealthChecks("/health/ready", new HealthCheckOptions { Predicate = _ => false });
-app.MapHealthChecks("/health");
+// Fora das métricas HTTP: são chamados a cada poucos segundos e distorceriam taxa e latência.
+app.MapHealthChecks("/health/live", new HealthCheckOptions { Predicate = _ => false }).DisableHttpMetrics();
+app.MapHealthChecks("/health/ready", new HealthCheckOptions { Predicate = _ => false }).DisableHttpMetrics();
+app.MapHealthChecks("/health").DisableHttpMetrics();
 app.MapReverseProxy();
 
 app.Run();

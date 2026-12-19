@@ -15,6 +15,8 @@ public sealed class NotificationApiFactory : WebApplicationFactory<Program>
 {
     protected override void ConfigureWebHost(Microsoft.AspNetCore.Hosting.IWebHostBuilder builder)
     {
+        builder.UseSetting("OpenTelemetry:OtlpEndpoint", string.Empty); // testes não exportam telemetria
+
         // O harness substitui a configuração do bus, então o consumidor é registrado de novo aqui.
         builder.ConfigureServices(services => services.AddMassTransitTestHarness(bus =>
         {

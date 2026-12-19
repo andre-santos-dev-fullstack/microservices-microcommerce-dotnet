@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using OrderService.Application;
 
 namespace OrderService.Api;
@@ -18,6 +19,9 @@ internal sealed class CorrelationIdMiddleware(RequestDelegate next, ILogger<Corr
 
         correlationContext.CorrelationId = correlationId;
         context.Response.Headers[HeaderName] = correlationId.ToString();
+
+        // Liga o CorrelationId ao trace: no Tempo, ele vira um atributo pesquisável do span da requisição.
+        Activity.Current?.SetTag("correlation.id", correlationId.ToString());
 
         using (logger.BeginScope("CorrelationId:{CorrelationId}", correlationId))
         {

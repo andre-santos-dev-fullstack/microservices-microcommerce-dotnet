@@ -16,9 +16,12 @@ public static class HealthEndpoints
     /// <c>/health/ready</c>: as dependências essenciais (tag <see cref="HealthTags.Ready"/>) estão saudáveis; Degraded conta como não pronto.<br/>
     /// <c>/health</c>: visão geral com todos os checks; falhas não essenciais aparecem como Degraded.
     /// </summary>
+    /// <remarks>
+    /// Ficam fora das métricas HTTP: são chamados a cada poucos segundos e distorceriam taxa e latência.
+    /// </remarks>
     public static void MapHealthEndpoints(this WebApplication app)
     {
-        app.MapHealthChecks("/health/live", new HealthCheckOptions { Predicate = _ => false });
+        app.MapHealthChecks("/health/live", new HealthCheckOptions { Predicate = _ => false }).DisableHttpMetrics();
         app.MapHealthChecks("/health/ready", new HealthCheckOptions
         {
             Predicate = check => check.Tags.Contains(HealthTags.Ready),
@@ -29,7 +32,7 @@ public static class HealthEndpoints
                 [HealthStatus.Degraded] = StatusCodes.Status503ServiceUnavailable,
                 [HealthStatus.Unhealthy] = StatusCodes.Status503ServiceUnavailable
             }
-        });
-        app.MapHealthChecks("/health");
+        }).DisableHttpMetrics();
+        app.MapHealthChecks("/health").DisableHttpMetrics();
     }
 }

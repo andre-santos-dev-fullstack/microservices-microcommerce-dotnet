@@ -2,8 +2,11 @@ using CatalogService;
 using CatalogService.Api;
 using CatalogService.Application;
 using CatalogService.Infrastructure;
+using CatalogService.Observability;
 
 var builder = WebApplication.CreateBuilder(args);
+
+builder.AddObservability();
 
 builder.Services.AddControllers();
 builder.Services.AddEndpointsApiExplorer();

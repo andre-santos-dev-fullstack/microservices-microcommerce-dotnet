@@ -1,4 +1,6 @@
+using System.Diagnostics.Metrics;
 using MicroCommerce.Contracts.Orders;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using OrderService.Application;
 using OrderService.Application.Catalog;
@@ -15,13 +17,15 @@ public sealed class OrderAppServiceTests
     private readonly FakeCatalogClient _catalog = new();
     private readonly InMemoryOrderRepository _repository = new();
     private readonly FakeEventPublisher _publisher = new();
+    private readonly IMeterFactory _meterFactory = new ServiceCollection().AddMetrics().BuildServiceProvider()
+        .GetRequiredService<IMeterFactory>();
     private readonly OrderAppService _service;
 
     public OrderAppServiceTests()
     {
         _service = new OrderAppService(
             _repository, _catalog, _publisher, new FixedCorrelationContext(_correlationId),
-            NullLogger<OrderAppService>.Instance);
+            new OrderMetrics(_meterFactory), NullLogger<OrderAppService>.Instance);
     }
 
     [Fact]

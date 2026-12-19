@@ -1,5 +1,8 @@
 using CatalogService.Application;
 using CatalogService.Domain;
+using System.Diagnostics.Metrics;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Diagnostics.Metrics.Testing;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace CatalogService.Tests.Application;
@@ -7,11 +10,26 @@ namespace CatalogService.Tests.Application;
 public sealed class ProductServiceTests
 {
     private readonly InMemoryProductRepository _repository = new();
+    private readonly IMeterFactory _meterFactory = new ServiceCollection().AddMetrics().BuildServiceProvider()
+        .GetRequiredService<IMeterFactory>();
     private readonly ProductService _service;
 
     public ProductServiceTests()
     {
-        _service = new ProductService(_repository, NullLogger<ProductService>.Instance);
+        _service = new ProductService(_repository, new CatalogMetrics(_meterFactory), NullLogger<ProductService>.Instance);
+    }
+
+    [Fact]
+    public async Task CreateAsync_IncrementsProductsCreatedMetric()
+    {
+        using var created = new MetricCollector<long>(_meterFactory, CatalogMetrics.MeterName, "microcommerce.products.created");
+
+        await _service.CreateAsync(new CreateProductRequest("Notebook", null, 4500m, 5), CancellationToken.None);
+        await Assert.ThrowsAsync<DomainException>(() =>
+            _service.CreateAsync(new CreateProductRequest("Inválido", null, 0m, 5), CancellationToken.None));
+
+        var measurement = Assert.Single(created.GetMeasurementSnapshot());
+        Assert.Equal(1, measurement.Value);
     }
 
     [Fact]

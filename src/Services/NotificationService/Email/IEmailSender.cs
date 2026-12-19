@@ -12,8 +12,18 @@ internal sealed class SimulatedEmailSender(ILogger<SimulatedEmailSender> logger)
 {
     public Task SendAsync(EmailMessage message, CancellationToken cancellationToken)
     {
-        logger.LogInformation("E-mail simulado enviado para {Recipient}: {Subject}", message.To, message.Subject);
+        logger.LogInformation("E-mail simulado enviado para {Recipient}: {Subject}", MaskEmail(message.To), message.Subject);
 
         return Task.CompletedTask;
+    }
+
+    /// <summary>
+    /// Os logs são centralizados (Loki): o endereço completo do cliente não precisa ir para lá.
+    /// "ana@exemplo.com" vira "a***@exemplo.com".
+    /// </summary>
+    internal static string MaskEmail(string email)
+    {
+        var at = email.IndexOf('@');
+        return at <= 0 ? "***" : $"{email[0]}***{email[at..]}";
     }
 }

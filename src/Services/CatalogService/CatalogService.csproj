@@ -14,4 +14,10 @@
     <InternalsVisibleTo Include="CatalogService.Tests" />
   </ItemGroup>
 
+  <ItemGroup Label="Observabilidade">
+    <PackageReference Include="OpenTelemetry.Extensions.Hosting" />
+    <PackageReference Include="OpenTelemetry.Instrumentation.AspNetCore" />
+    <PackageReference Include="OpenTelemetry.Instrumentation.Runtime" />
+    <PackageReference Include="OpenTelemetry.Exporter.OpenTelemetryProtocol" />
+  </ItemGroup>
 </Project>
