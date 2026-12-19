@@ -105,8 +105,9 @@ mudanças incompatíveis viram um novo contrato publicado em paralelo até os co
 escopo de log e no evento; o Notification abre um escopo com `CorrelationId`, `EventId` e `OrderId`. Uma
 busca pelo identificador encontra a requisição nos logs dos serviços.
 
-**Limitação.** O Order não repassa o header nas chamadas ao Catalog; o rastreio cobre gateway → Order →
-Notification. O passo seguinte seria OpenTelemetry com propagação automática de contexto.
+**Complemento.** O rastreio entre serviços passou a ser feito pelo OpenTelemetry (decisão 13), que propaga o
+contexto W3C Trace Context em todos os trechos, inclusive Order → Catalog. O `X-Correlation-Id` continua como
+identificador de negócio da requisição: vai no evento e vira atributo dos spans e dos logs.
 
 ## 10. API Gateway sem regra de negócio
 
@@ -171,10 +172,50 @@ nenhum (só publica, pelo outbox). Com o broker fora, ele continuava Healthy. O 
 **Validado no ambiente real** com o RabbitMQ parado: o Order seguiu `healthy` e aceitando pedidos, o
 Notification foi a `unhealthy`, e com o broker de volta os eventos represados foram entregues e consumidos.
 
+## 13. Observabilidade com OpenTelemetry e a stack do Grafana
+
+**Contexto.** Com quatro processos e uma fila no caminho de um pedido, logs isolados por serviço não bastam
+para responder "onde está a lentidão?" ou "por que este pedido não foi notificado?".
+
+**Decisão.**
+- **OpenTelemetry nos serviços**, exportando traces, métricas e logs por OTLP para um **Collector**. Os serviços
+  não conhecem os backends: trocar Tempo, Loki ou Prometheus muda só a configuração do Collector.
+- **Instrumentação automática primeiro**: ASP.NET Core, HttpClient (inclusive o encaminhamento do YARP), Npgsql e
+  MassTransit (fontes nativas, sem pacote extra). Spans próprios só onde a biblioteca não enxerga a operação de
+  negócio: `order.create`, `catalog.validate-items`, `notification.process`. Publicação e consumo usam os spans
+  do MassTransit, sem duplicar.
+- **Métricas de negócio** com `System.Diagnostics.Metrics` e `IMeterFactory`, com labels de conjunto fixo
+  (`reason`, `outcome`): IDs ficam nos spans e logs, nunca em labels de métricas.
+- **Backends**: Prometheus (coleta o Collector e o plugin `rabbitmq_prometheus`), Loki 3 (OTLP nativo; IDs
+  como *structured metadata*, sem virar label) e Tempo 3 (modo monolítico, sem Kafka). Grafana com data sources
+  e dashboards provisionados por arquivo, ligados entre si (trace ↔ logs, trace → métricas).
+- **`BuildingBlocks/Observability`**: a configuração comum do OpenTelemetry fica num projeto compartilhado. A
+  regra de não compartilhar bibliotecas vale para **regra de negócio**; observabilidade é infraestrutura
+  transversal, como o *ServiceDefaults* do .NET Aspire. Cada serviço declara só o que é dele.
+- **Sem Serilog**: o provider do OpenTelemetry sobre `ILogger` já entrega logs estruturados com TraceId, SpanId e
+  escopos; um segundo pipeline de logs não traria ganho aqui.
+
+**Filtros que evitam ruído**, todos descobertos na validação com dados reais:
+- Health checks ficam fora dos traces e das métricas HTTP (rodam a cada poucos segundos).
+- Spans do Npgsql sem operação pai são descartados: o polling do outbox geraria um trace por segundo.
+- O Polly só loga em `Warning`: tentativas bem-sucedidas não vão para o Loki.
+
+**Dados pessoais.** O e-mail do cliente saiu dos logs do Order e aparece mascarado no Notification
+(`a***@exemplo.com`).
+
+**Consequências.**
+- Um trace atravessa gateway, Order, Catalog, outbox, RabbitMQ e Notification, inclusive quando a entrega do
+  evento é adiada por uma queda do broker (o contexto fica guardado com a mensagem no outbox).
+- A stack adiciona cinco containers (~1 GB de RAM no total do ambiente).
+- O painel de saúde depende do `httpcheck` do Collector: com `metric_expiration` de 30 s e timeout de 5 s, a
+  falha aparece em ~10 s e a recuperação em ~20 s. Os detalhes e os resultados dos cenários estão em
+  [`observability.md`](observability.md) e [`observability-scenarios.md`](observability-scenarios.md).
+
 ## Próximos passos (fora do escopo atual)
 
 - Reserva de estoque com Saga (state machine do MassTransit) e evento `OrderCancelled`.
 - Inbox do MassTransit com banco próprio no Notification, para idempotência entre réplicas.
-- OpenTelemetry (traces e métricas) no lugar do CorrelationId manual.
+- Alertas no Grafana (ex.: mensagens na fila de erro, taxa de 5xx, readiness fora) e SLOs por serviço.
+- Métricas de span geradas pelo Tempo (*metrics generator*), para o mapa de serviços.
 - Autenticação no gateway (JWT) e rate limiting.
 - Testes de integração com Testcontainers (PostgreSQL e RabbitMQ reais) no CI.

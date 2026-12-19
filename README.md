@@ -16,6 +16,7 @@ Mostrar, num escopo pequeno e executável localmente:
 - Comunicação síncrona via HTTP com resiliência e assíncrona via eventos de integração.
 - Publicação confiável de eventos com **Transactional Outbox** e consumo **idempotente**.
 - API Gateway como ponto único de entrada, sem regra de negócio.
+- **Observabilidade** com OpenTelemetry: traces distribuídos, métricas e logs correlacionados, em Grafana.
 - Ambiente completo com Docker Compose e testes automatizados com xUnit.
 
 ## Tecnologias
@@ -28,8 +29,9 @@ Mostrar, num escopo pequeno e executável localmente:
 | HTTP entre serviços | `IHttpClientFactory` + `Microsoft.Extensions.Http.Resilience` |
 | Gateway | YARP |
 | Documentação de API | Swagger / OpenAPI (Swashbuckle) |
+| Observabilidade | OpenTelemetry 1.22 (SDK .NET e Collector), Prometheus, Grafana, Loki, Tempo |
 | Infraestrutura | Docker, Docker Compose |
-| Testes | xUnit, `WebApplicationFactory`, SQLite, MassTransit Test Harness |
+| Testes | xUnit, `WebApplicationFactory`, SQLite, MassTransit Test Harness, `MetricCollector` |
 
 As versões dos pacotes NuGet ficam centralizadas em [`Directory.Packages.props`](Directory.Packages.props)
 (Central Package Management). O MassTransit está na linha 8.x, a última com licença Apache 2.0.
@@ -138,6 +140,54 @@ sequenceDiagram
 O evento [`OrderCreated`](src/BuildingBlocks/Contracts/Orders/OrderCreated.cs) contém `EventId`,
 `OrderId`, `CustomerEmail`, `OrderDate`, `TotalAmount`, `CorrelationId` e `Version`.
 
+## Observabilidade
+
+Os quatro projetos enviam traces, métricas e logs por OpenTelemetry a um Collector, que encaminha cada sinal ao
+seu backend. Tudo é visto no Grafana, com os sinais ligados entre si: de um trace para os logs dele, de um log
+para o trace.
+
+```mermaid
+flowchart LR
+    subgraph apps[Serviços .NET]
+        gw[api-gateway]
+        cat[catalog-service]
+        ord[order-service]
+        noti[notification-service]
+    end
+    col[OpenTelemetry Collector]
+    prom[(Prometheus)]
+    loki[(Loki)]
+    tempo[(Tempo)]
+    graf[Grafana]
+    mq{{RabbitMQ}}
+
+    apps -->|OTLP: traces, métricas, logs| col
+    col -->|métricas| prom
+    col -->|logs| loki
+    col -->|traces| tempo
+    col -.->|httpcheck /health/ready| apps
+    prom -.->|plugin rabbitmq_prometheus| mq
+    graf --> prom
+    graf --> loki
+    graf --> tempo
+```
+
+- **Um trace atravessa os quatro serviços**: gateway → Order → Catalog (HTTP) → outbox → RabbitMQ → Notification,
+  com spans de negócio (`order.create`, `catalog.validate-items`, `notification.process`). O contexto W3C
+  Trace Context viaja nos headers HTTP e nas mensagens.
+- **Quatro dashboards** provisionados: *Overview*, *Services Performance*, *RabbitMQ Monitoring* e
+  *Distributed Tracing*.
+- **Métricas de negócio** com labels de baixa cardinalidade (pedidos criados, recusados por motivo,
+  notificações, falhas) ao lado das métricas de HTTP, banco, mensageria, resiliência e runtime.
+- **Cenários validados**: pedido com sucesso, Catalog fora, RabbitMQ fora, Notification fora, lentidão e
+  mensagem envenenada.
+
+| Documento | Conteúdo |
+|---|---|
+| [`observability/README.md`](observability/README.md) | Guia de operação: portas, como iniciar, dashboards, consultas de logs e traces, simulação de falhas |
+| [`docs/observability.md`](docs/observability.md) | Conceitos e decisões: logs, métricas, traces, propagação de contexto, CorrelationId, health checks, Collector |
+| [`docs/observability-scenarios.md`](docs/observability-scenarios.md) | Resultados dos cenários de falha e lentidão |
+
 ## Como executar
 
 Pré-requisito: [Docker](https://docs.docker.com/get-docker/) com Docker Compose v2.
@@ -146,7 +196,8 @@ Pré-requisito: [Docker](https://docs.docker.com/get-docker/) com Docker Compose
 docker compose up -d --build
 ```
 
-O Compose sobe PostgreSQL, RabbitMQ, os três serviços e o gateway, nessa ordem: cada container só inicia
+O Compose sobe PostgreSQL, RabbitMQ, os três serviços e o gateway, nessa ordem, além da stack de
+observabilidade (Collector, Prometheus, Loki, Tempo e Grafana): cada container só inicia
 quando as dependências estão prontas (`/health/ready` nos serviços .NET), e as migrations são aplicadas na
 inicialização. Para
 liberar o terminal só quando tudo estiver saudável, use `docker compose up -d --build --wait`.
@@ -157,6 +208,8 @@ liberar o terminal só quando tudo estiver saudável, use `docker compose up -d 
 | http://localhost:5001/swagger | Swagger do Catalog Service |
 | http://localhost:5002/swagger | Swagger do Order Service |
 | http://localhost:5003/api/notifications | Notificações processadas (demonstração) |
+| http://localhost:3000 | **Grafana: dashboards, logs e traces** (usuário `admin`, senha `microcommerce`) |
+| http://localhost:9090 | Prometheus (consultas e alvos de coleta) |
 | http://localhost:15672 | Painel do RabbitMQ (usuário e senha `microcommerce`) |
 | `localhost:5433` | PostgreSQL (usuário e senha `microcommerce`) |
 
@@ -318,15 +371,18 @@ tentativa e 10 s no total, e circuit breaker (`AddStandardResilienceHandler`).
 **Preço como snapshot.** O preço vem sempre do Catalog, nunca do cliente, e é gravado no item: mudanças
 futuras de preço não alteram pedidos registrados.
 
-**CorrelationId de ponta a ponta.** O gateway garante um `X-Correlation-Id`; o Order o coloca no escopo de
-log e no evento; o Notification o usa no próprio escopo. Uma busca pelo identificador encontra a requisição
-nos logs:
+**Rastreio de ponta a ponta.** O OpenTelemetry propaga o contexto W3C Trace Context nos headers HTTP e nas
+mensagens do RabbitMQ (inclusive pelo outbox): um único trace cobre o pedido do gateway ao Notification. O
+gateway também garante um `X-Correlation-Id`, que o Order grava no evento e que vira atributo dos spans e dos
+logs. Com qualquer um dos dois identificadores, a requisição é encontrada nos logs de todos os serviços:
 
 ```text
 info: OrderService.Application.OrderAppService[0] => ... => CorrelationId:bfd9e746-... Pedido 186676af-... registrado ...
 info: NotificationService.Consumers.OrderCreatedConsumer[0] => CorrelationId:bfd9e746-... EventId:... OrderCreated v1 recebido (tentativa 1)
-info: NotificationService.Email.SimulatedEmailSender[0] => CorrelationId:bfd9e746-... E-mail simulado enviado para ana@exemplo.com ...
+info: NotificationService.Email.SimulatedEmailSender[0] => CorrelationId:bfd9e746-... E-mail simulado enviado para a***@exemplo.com ...
 ```
+
+O e-mail do cliente aparece mascarado: os logs são centralizados no Loki e não precisam do endereço completo.
 
 **Gateway que preserva o Host.** Com `RequestHeaderOriginalHost`, o header `Location` aponta para o
 endereço público do gateway, e não para o endereço interno do serviço.
@@ -373,13 +429,14 @@ MassTransit (`AddMassTransitTestHarness`).
 | Projeto | Tipo | O que cobre |
 |---|---|---|
 | `CatalogService.Tests/Domain` | Unitário | Invariantes de `Product`: preço, estoque, disponibilidade |
-| `CatalogService.Tests/Application` | Unitário | `ProductService` com repositório falso: cadastro, consulta, estoque |
+| `CatalogService.Tests/Application` | Unitário | `ProductService` com repositório falso: cadastro, consulta, estoque, métrica de produtos cadastrados |
 | `CatalogService.Tests/Integration` | Integração | API real com SQLite: rotas, validação, ProblemDetails, EF |
 | `OrderService.Tests/Domain` | Unitário | Invariantes de `Order`: e-mail, itens, total, cancelamento |
-| `OrderService.Tests/Application` | Unitário | Criação de pedido: produto inexistente, estoque insuficiente, Catalog fora do ar, publicação do evento |
-| `OrderService.Tests/Infrastructure` | Unitário | `CatalogHttpClient` (parse, 404, 5xx, falha de conexão), check de eventos represados no outbox e composição da readiness |
+| `OrderService.Tests/Application` | Unitário | Criação de pedido: produto inexistente, estoque insuficiente, Catalog fora do ar, publicação do evento; spans `order.create`/`catalog.validate-items` e métricas de pedido por motivo de recusa |
+| `OrderService.Tests/Infrastructure` | Unitário | `CatalogHttpClient` (parse, 404, 5xx, falha de conexão), check de eventos represados no outbox, composição da readiness e descarte de spans órfãos do Npgsql |
 | `OrderService.Tests/Integration` | Integração | API real com SQLite e MassTransit em memória: 201, 400, 422, 503, cancelamento, evento entregue pelo outbox |
-| `NotificationService.Tests/Consumers` | Integração | Consumo de `OrderCreated` no pipeline do MassTransit: envio, idempotência, retry e `Fault` |
+| `NotificationService.Tests/Consumers` | Integração | Consumo de `OrderCreated` no pipeline do MassTransit: envio, idempotência, retry e `Fault`, com as métricas de envio, falha, duplicata e duração |
+| `NotificationService.Tests/Email` | Unitário | Máscara do e-mail nos logs |
 | `NotificationService.Tests/Notifications` | Unitário | Registro de eventos processados |
 | `NotificationService.Tests/Messaging` | Unitário | Broker como dependência da readiness |
 | `NotificationService.Tests/Integration` | Integração | Evento consumido aparece em `GET /api/notifications` |
@@ -401,15 +458,19 @@ MicroCommerceLite/
 │   │   ├── OrderService/
 │   │   └── NotificationService/
 │   └── BuildingBlocks/
-│       └── Contracts/              # contratos de eventos (OrderCreated)
+│       ├── Contracts/              # contratos de eventos (OrderCreated)
+│       └── Observability/          # configuração comum do OpenTelemetry (sem regra de negócio)
 ├── tests/
 │   ├── CatalogService.Tests/
 │   ├── OrderService.Tests/
 │   ├── NotificationService.Tests/
 │   └── ApiGateway.Tests/
+├── observability/                  # Collector, Prometheus, Loki, Tempo, Grafana (configs e dashboards)
+│   └── chaos/                      # proxies do Toxiproxy para os experimentos de lentidão
 ├── infrastructure/postgres/        # init-databases.sh: cria o banco do Order
-├── docs/                           # decisões arquiteturais
+├── docs/                           # decisões arquiteturais, observabilidade e resultados dos cenários
 ├── docker-compose.yml              # ambiente completo (cada projeto em src/ tem seu Dockerfile)
+├── docker-compose.chaos.yml        # opcional: Toxiproxy para injetar latência
 ├── Directory.Build.props           # configurações comuns de build
 ├── Directory.Packages.props        # versões centralizadas dos pacotes
 ├── .env.example
@@ -425,6 +486,5 @@ Escolhas deliberadas para manter o escopo pequeno, detalhadas em
   simultâneos podem usar a mesma unidade. Resolver exige reserva com compensação (Saga).
 - **Idempotência em memória** no Notification: vale por instância e se perde num restart. Com réplicas, o
   caminho é o inbox do MassTransit com banco próprio.
-- O CorrelationId não é repassado nas chamadas do Order ao Catalog; o próximo passo seria OpenTelemetry.
 - Fora do escopo por definição: autenticação, Kubernetes, Redis, Saga, Event Sourcing, CQRS, frontend,
   pagamentos e monitoramento avançado.
