@@ -16,7 +16,7 @@ public static class DependencyInjection
 
         services.AddScoped<IProductRepository, ProductRepository>();
 
-        services.AddHealthChecks().AddDbContextCheck<CatalogDbContext>("catalog-db");
+        services.AddHealthChecks().AddDbContextCheck<CatalogDbContext>("catalog-db", tags: [HealthTags.Ready]);
 
         return services;
     }

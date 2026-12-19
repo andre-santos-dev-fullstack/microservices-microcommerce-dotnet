@@ -4,8 +4,10 @@
 
 name: microcommerce
 
+# Readiness: cada serviço só responde 200 quando as dependências essenciais para a sua função estão de pé
+# (o Order não depende do RabbitMQ para aceitar pedidos, graças ao outbox).
 x-dotnet-healthcheck: &dotnet-healthcheck
-  test: ["CMD", "curl", "-fsS", "http://localhost:8080/health"]
+  test: ["CMD", "curl", "-fsS", "http://localhost:8080/health/ready"]
   interval: 10s
   timeout: 5s
   retries: 5

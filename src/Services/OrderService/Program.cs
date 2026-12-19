@@ -1,3 +1,4 @@
+using OrderService;
 using OrderService.Api;
 using OrderService.Application;
 using OrderService.Infrastructure;
@@ -29,7 +30,7 @@ if (app.Environment.IsDevelopment() || app.Configuration.GetValue<bool>("Swagger
 }
 
 app.MapControllers();
-app.MapHealthChecks("/health");
+app.MapHealthEndpoints();
 
 await app.ApplyMigrationsAsync();
 

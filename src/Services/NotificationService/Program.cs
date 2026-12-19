@@ -1,3 +1,4 @@
+using NotificationService;
 using NotificationService.Email;
 using NotificationService.Messaging;
 using NotificationService.Notifications;
@@ -11,7 +12,7 @@ builder.Services.AddNotificationMessaging(builder.Configuration);
 
 var app = builder.Build();
 
-app.MapHealthChecks("/health");
+app.MapHealthEndpoints();
 
 // Consulta das notificações processadas por esta instância (para demonstração).
 app.MapGet("/api/notifications", (INotificationStore store, int count = 20) =>

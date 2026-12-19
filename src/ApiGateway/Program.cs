@@ -1,4 +1,5 @@
 using ApiGateway;
+using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -21,6 +22,9 @@ var app = builder.Build();
 
 app.UseCors();
 
+// Mesmo contrato dos serviços. O gateway não tem dependências próprias: live e ready respondem igual.
+app.MapHealthChecks("/health/live", new HealthCheckOptions { Predicate = _ => false });
+app.MapHealthChecks("/health/ready", new HealthCheckOptions { Predicate = _ => false });
 app.MapHealthChecks("/health");
 app.MapReverseProxy();
 

@@ -1,4 +1,5 @@
 using MassTransit;
+using Microsoft.Extensions.Diagnostics.HealthChecks;
 using OrderService.Application.Messaging;
 using OrderService.Infrastructure.Data;
 
@@ -15,6 +16,17 @@ internal static class MessagingExtensions
 
         services.AddMassTransit(bus =>
         {
+            // O broker não entra na readiness do Order: com o outbox, pedidos continuam sendo aceitos
+            // com o RabbitMQ fora. O check do MassTransit avalia endpoints de recebimento, que o Order
+            // não tem; o sinal de entrega do Order é o OutboxBacklogHealthCheck.
+            // As tags são definidas por completo: com a lista vazia, o MassTransit aplicaria as padrão ("ready" incluída).
+            bus.ConfigureHealthCheckOptions(health =>
+            {
+                health.Tags.Clear();
+                health.Tags.Add("masstransit");
+                health.MinimalFailureStatus = HealthStatus.Degraded;
+            });
+
             // Transactional outbox: mensagens publicadas no escopo da requisição são gravadas
             // na tabela OutboxMessage, na mesma transação do pedido, e entregues depois por um
             // serviço em background. Se o RabbitMQ estiver fora, a entrega acontece quando ele voltar.

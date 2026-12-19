@@ -127,12 +127,15 @@ public sealed class GatewayRoutingTests(GatewayFactory factory) : IClassFixture<
         }
     }
 
-    [Fact]
-    public async Task Health_ReturnsHealthy_WithoutForwarding()
+    [Theory]
+    [InlineData("/health/live")]
+    [InlineData("/health/ready")]
+    [InlineData("/health")]
+    public async Task HealthEndpoints_ReturnHealthy_WithoutForwarding(string path)
     {
         var before = factory.Forwarded.Count;
 
-        var response = await _client.GetAsync("/health");
+        var response = await _client.GetAsync(path);
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Equal(before, factory.Forwarded.Count);

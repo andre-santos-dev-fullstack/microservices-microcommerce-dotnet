@@ -147,7 +147,8 @@ docker compose up -d --build
 ```
 
 O Compose sobe PostgreSQL, RabbitMQ, os três serviços e o gateway, nessa ordem: cada container só inicia
-quando os health checks das suas dependências passam, e as migrations são aplicadas na inicialização. Para
+quando as dependências estão prontas (`/health/ready` nos serviços .NET), e as migrations são aplicadas na
+inicialização. Para
 liberar o terminal só quando tudo estiver saudável, use `docker compose up -d --build --wait`.
 
 | Endereço | O que é |
@@ -330,6 +331,36 @@ info: NotificationService.Email.SimulatedEmailSender[0] => CorrelationId:bfd9e74
 **Gateway que preserva o Host.** Com `RequestHeaderOriginalHost`, o header `Location` aponta para o
 endereço público do gateway, e não para o endereço interno do serviço.
 
+**Health checks: liveness, readiness e visão geral.** Todo serviço expõe três endpoints:
+
+| Endpoint | Pergunta | Consulta |
+|---|---|---|
+| `/health/live` | O processo responde? | Nada |
+| `/health/ready` | Consegue cumprir sua função agora? Degraded conta como **não pronto** (503) | Só as dependências essenciais |
+| `/health` | Visão geral | Todos os checks; os não essenciais falham como Degraded |
+
+A readiness de cada serviço inclui apenas o que ele não pode dispensar:
+
+| Serviço | Readiness depende de | Fica de fora |
+|---|---|---|
+| Catalog | PostgreSQL | — |
+| Order | PostgreSQL | RabbitMQ: com o outbox, pedidos continuam sendo aceitos com o broker fora |
+| Notification | RabbitMQ | — (consumir eventos é a única função dele) |
+| Gateway | — | — |
+
+O sinal de entrega do Order é o check `order-outbox`: eventos gravados há mais de 30 s e ainda não
+entregues deixam o `/health` geral **Degraded**, sem tirar o Order da readiness. O check do próprio
+MassTransit não serve para isso, porque avalia endpoints de recebimento e o Order não tem nenhum.
+
+O Docker Compose usa `/health/ready`. Com o RabbitMQ parado, o resultado validado no ambiente foi:
+
+| | Order | Notification |
+|---|---|---|
+| `/health/ready` | 200, pedidos continuam sendo aceitos | 503 |
+| `/health` | Degraded depois de 30 s (evento represado) | Degraded |
+| Container | `healthy` | `unhealthy` |
+| Broker de volta | evento entregue, Healthy | reconecta, consome os eventos e volta a `healthy` |
+
 ## Testes
 
 ```bash
@@ -346,12 +377,15 @@ MassTransit (`AddMassTransitTestHarness`).
 | `CatalogService.Tests/Integration` | Integração | API real com SQLite: rotas, validação, ProblemDetails, EF |
 | `OrderService.Tests/Domain` | Unitário | Invariantes de `Order`: e-mail, itens, total, cancelamento |
 | `OrderService.Tests/Application` | Unitário | Criação de pedido: produto inexistente, estoque insuficiente, Catalog fora do ar, publicação do evento |
-| `OrderService.Tests/Infrastructure` | Unitário | `CatalogHttpClient`: parse, 404, 5xx, falha de conexão |
+| `OrderService.Tests/Infrastructure` | Unitário | `CatalogHttpClient` (parse, 404, 5xx, falha de conexão), check de eventos represados no outbox e composição da readiness |
 | `OrderService.Tests/Integration` | Integração | API real com SQLite e MassTransit em memória: 201, 400, 422, 503, cancelamento, evento entregue pelo outbox |
 | `NotificationService.Tests/Consumers` | Integração | Consumo de `OrderCreated` no pipeline do MassTransit: envio, idempotência, retry e `Fault` |
 | `NotificationService.Tests/Notifications` | Unitário | Registro de eventos processados |
+| `NotificationService.Tests/Messaging` | Unitário | Broker como dependência da readiness |
 | `NotificationService.Tests/Integration` | Integração | Evento consumido aparece em `GET /api/notifications` |
 | `ApiGateway.Tests` | Integração | Roteamento, Host preservado, 404, 502, CorrelationId, CORS |
+
+Os testes de integração de cada serviço também cobrem `/health/live`, `/health/ready` e `/health`.
 
 O que os testes não cobrem (migrations do PostgreSQL e entrega pelo RabbitMQ real) é validado subindo o
 ambiente com Docker Compose.
@@ -391,8 +425,6 @@ Escolhas deliberadas para manter o escopo pequeno, detalhadas em
   simultâneos podem usar a mesma unidade. Resolver exige reserva com compensação (Saga).
 - **Idempotência em memória** no Notification: vale por instância e se perde num restart. Com réplicas, o
   caminho é o inbox do MassTransit com banco próprio.
-- **Health check do Order inclui o RabbitMQ**: com o broker fora, o container fica `unhealthy` embora
-  continue aceitando pedidos pelo outbox. Separar *liveness* e *readiness* resolve.
 - O CorrelationId não é repassado nas chamadas do Order ao Catalog; o próximo passo seria OpenTelemetry.
 - Fora do escopo por definição: autenticação, Kubernetes, Redis, Saga, Event Sourcing, CQRS, frontend,
   pagamentos e monitoramento avançado.

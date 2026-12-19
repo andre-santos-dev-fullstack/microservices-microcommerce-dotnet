@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Diagnostics.HealthChecks;
 using OrderService.Application.Catalog;
 using OrderService.Domain;
 using OrderService.Infrastructure.Catalog;
@@ -22,7 +23,10 @@ public static class DependencyInjection
         services.AddCatalogClient(configuration);
         services.AddOrderMessaging(configuration);
 
-        services.AddHealthChecks().AddDbContextCheck<OrderDbContext>("order-db");
+        services.AddHealthChecks()
+            .AddDbContextCheck<OrderDbContext>("order-db", tags: [HealthTags.Ready])
+            // Eventos represados aparecem como Degraded no /health geral, sem tirar o Order da readiness.
+            .AddCheck<OutboxBacklogHealthCheck>("order-outbox", failureStatus: HealthStatus.Degraded);
 
         return services;
     }

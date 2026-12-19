@@ -1,3 +1,4 @@
+using CatalogService;
 using CatalogService.Api;
 using CatalogService.Application;
 using CatalogService.Infrastructure;
@@ -26,7 +27,7 @@ if (app.Environment.IsDevelopment() || app.Configuration.GetValue<bool>("Swagger
 }
 
 app.MapControllers();
-app.MapHealthChecks("/health");
+app.MapHealthEndpoints();
 
 await app.ApplyMigrationsAsync();
 

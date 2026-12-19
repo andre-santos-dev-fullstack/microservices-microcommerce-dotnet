@@ -79,8 +79,8 @@ ao RabbitMQ.
 - Com o RabbitMQ fora do ar, pedidos continuam sendo aceitos e os eventos são entregues quando ele volta
   (validado no ambiente real).
 - A garantia é **pelo menos uma vez**, o que obriga o consumidor a ser idempotente.
-- O `/health` do Order inclui o broker, então o container fica `unhealthy` com o RabbitMQ fora, mesmo
-  aceitando pedidos. Separar *liveness* e *readiness* resolveria essa ambiguidade.
+- O broker fica fora da readiness do Order; eventos represados aparecem como Degraded no `/health` geral
+  (ver decisão 12).
 
 ## 7. Consumidor idempotente, com retry e fila de erro
 
@@ -114,8 +114,9 @@ Notification. O passo seguinte seria OpenTelemetry com propagação automática 
 (`/api/products/**`, `/api/orders/**`), sem reescrita. O gateway centraliza CORS e correlação e preserva o
 `Host` original, para que o header `Location` aponte para o endereço público.
 
-**Sem health check ativo dos destinos.** Com ele, o gateway deixaria de rotear para o Order quando o
-RabbitMQ caísse (por causa do `/health` do Order), anulando a vantagem do outbox.
+**Sem health check ativo dos destinos.** Cada cluster tem um único destino, então tirá-lo de rotação não
+traria alternativa: o cliente receberia 503 do gateway em vez da resposta do próprio serviço. Com várias
+réplicas, o health check ativo apontaria para `/health/ready`, que já não depende do broker no Order.
 
 ## 11. Estratégia de testes
 
@@ -137,11 +138,43 @@ Dois detalhes que custaram investigação e valem conhecer:
 - O outbox entrega a mensagem como *send* para o exchange, e não como *publish*; para verificar o
   conteúdo, o teste usa um consumidor de prova.
 
+## 12. Health checks: liveness, readiness e visão geral
+
+**Contexto.** Um único `/health` misturava duas perguntas. Com o RabbitMQ fora, o Order ficava `unhealthy`
+mesmo aceitando pedidos pelo outbox, e um orquestrador poderia reiniciá-lo ou tirá-lo de rotação sem motivo.
+
+**Decisão.** Três endpoints em cada serviço:
+- `/health/live`: nenhum check; só confirma que o processo responde.
+- `/health/ready`: apenas checks com a tag `ready`, as dependências sem as quais o serviço não cumpre sua
+  função. **Degraded conta como não pronto (503)**; o padrão do ASP.NET seria 200.
+- `/health`: todos os checks; os não essenciais falham como Degraded.
+
+| Serviço | Readiness | Fora da readiness |
+|---|---|---|
+| Catalog | PostgreSQL | — |
+| Order | PostgreSQL | RabbitMQ e eventos represados no outbox |
+| Notification | RabbitMQ | — |
+
+O Docker Compose usa `/health/ready`.
+
+**O sinal de entrega do Order.** O check do MassTransit avalia endpoints de recebimento, e o Order não tem
+nenhum (só publica, pelo outbox). Com o broker fora, ele continuava Healthy. O sinal real é o
+`OutboxBacklogHealthCheck`: mensagens gravadas há mais de 30 s e ainda na tabela `OutboxMessage` deixam o
+`/health` geral Degraded. Ele detecta qualquer falha de entrega, não só a queda do broker.
+
+**Dois detalhes do MassTransit que os testes pegaram:**
+- Remover a tag `ready` de `ConfigureHealthCheckOptions` não basta: com a lista vazia, o MassTransit
+  aplica as tags padrão (`ready` incluída). A lista é definida por completo.
+- O check do MassTransit reporta a perda do broker como Degraded; sem mapear Degraded para 503 na
+  readiness, o Notification continuaria `healthy` sem conseguir consumir nada.
+
+**Validado no ambiente real** com o RabbitMQ parado: o Order seguiu `healthy` e aceitando pedidos, o
+Notification foi a `unhealthy`, e com o broker de volta os eventos represados foram entregues e consumidos.
+
 ## Próximos passos (fora do escopo atual)
 
 - Reserva de estoque com Saga (state machine do MassTransit) e evento `OrderCancelled`.
 - Inbox do MassTransit com banco próprio no Notification, para idempotência entre réplicas.
 - OpenTelemetry (traces e métricas) no lugar do CorrelationId manual.
-- Health checks separados em *liveness* e *readiness*.
 - Autenticação no gateway (JWT) e rate limiting.
 - Testes de integração com Testcontainers (PostgreSQL e RabbitMQ reais) no CI.

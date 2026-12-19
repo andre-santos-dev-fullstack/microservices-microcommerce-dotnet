@@ -142,12 +142,16 @@ public sealed class OrdersApiTests(OrderApiFactory factory) : IClassFixture<Orde
         Assert.Equal(HttpStatusCode.BadRequest, second.StatusCode);
     }
 
-    [Fact]
-    public async Task Health_ReturnsHealthy()
+    [Theory]
+    [InlineData("/health/live")]
+    [InlineData("/health/ready")]
+    [InlineData("/health")]
+    public async Task HealthEndpoints_ReturnHealthy(string path)
     {
-        var response = await _client.GetAsync("/health");
+        var response = await _client.GetAsync(path);
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal("Healthy", await response.Content.ReadAsStringAsync());
     }
 
     private async Task<OrderResponse> CreateOrderAsync()

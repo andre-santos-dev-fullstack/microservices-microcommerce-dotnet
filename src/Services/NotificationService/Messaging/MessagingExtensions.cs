@@ -12,6 +12,9 @@ internal static class MessagingExtensions
 
         services.AddMassTransit(bus =>
         {
+            // Consumir eventos é a única função do serviço: sem o broker, ele não está pronto.
+            bus.ConfigureHealthCheckOptions(health => health.Tags.Add(HealthTags.Ready));
+
             // Filas com prefixo do serviço: "notification-order-created".
             bus.SetEndpointNameFormatter(new KebabCaseEndpointNameFormatter("notification", includeNamespace: false));
             bus.AddConsumer<OrderCreatedConsumer, OrderCreatedConsumerDefinition>();
