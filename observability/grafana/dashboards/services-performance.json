@@ -97,7 +97,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "label_replace(avg_over_time((max by (http_url) (httpcheck_status{http_status_class=\"2xx\", http_url=~\"http://($service):.*\"}))[$__range:15s]), \"servico\", \"$1\", \"http_url\", \"http://([^:]+):.*\")",
+          "expr": "label_replace(avg_over_time((min by (http_url) (httpcheck_status{http_status_class=\"2xx\", http_url=~\"http://($service):.*\"}) or on (http_url) (max by (http_url) (httpcheck_error{http_url=~\"http://($service):.*\"}) * 0))[$__range:15s]), \"servico\", \"$1\", \"http_url\", \"http://([^:]+):.*\")",
           "legendFormat": "{{servico}}",
           "refId": "A",
           "instant": true,

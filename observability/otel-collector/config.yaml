@@ -12,13 +12,18 @@ receivers:
         endpoint: 0.0.0.0:4318
 
   # Saúde dos serviços medida de fora, pela readiness: gera httpcheck.status (1 = respondeu 2xx).
+  # timeout de 5 s: com o container parado, a requisição só falharia no timeout padrão do cliente (~30 s).
   httpcheck:
     collection_interval: 15s
     targets:
       - endpoint: http://api-gateway:8080/health/ready
+        timeout: 5s
       - endpoint: http://catalog-service:8080/health/ready
+        timeout: 5s
       - endpoint: http://order-service:8080/health/ready
+        timeout: 5s
       - endpoint: http://notification-service:8080/health/ready
+        timeout: 5s
 
 processors:
   # Protege o Collector de picos: recusa dados antes de estourar o limite de memória do container.
@@ -33,6 +38,9 @@ exporters:
   # Exposto para o Prometheus coletar (pull). service.name vira o label "job".
   prometheus:
     endpoint: 0.0.0.0:8889
+    # Métrica sem atualização há 30 s deixa de ser exposta (o padrão é 5 min). Tudo aqui é atualizado a
+    # cada 15 s; sem isso, um serviço parado continuaria "no ar" no httpcheck por até 5 minutos.
+    metric_expiration: 30s
 
   # Loki 3 recebe OTLP nativo; o exporter acrescenta /v1/logs.
   otlphttp/loki:

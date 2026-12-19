@@ -68,7 +68,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "label_replace(max by (http_url) (httpcheck_status{http_status_class=\"2xx\"}), \"servico\", \"$1\", \"http_url\", \"http://([^:]+):.*\")",
+          "expr": "label_replace((min by (http_url) (httpcheck_status{http_status_class=\"2xx\"}) or on (http_url) (max by (http_url) (httpcheck_error) * 0)), \"servico\", \"$1\", \"http_url\", \"http://([^:]+):.*\")",
           "legendFormat": "{{servico}}",
           "refId": "A",
           "instant": true,

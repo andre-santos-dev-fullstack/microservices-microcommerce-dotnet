@@ -1,0 +1,37 @@
+# Experimentos de falha e lentidão (opcional). Não faz parte do ambiente normal.
+#   docker compose -f docker-compose.yml -f docker-compose.chaos.yml up -d
+# Coloca o Toxiproxy em dois pontos do caminho, sem alterar o código dos serviços:
+#   Order -> Catalog      (proxy "catalog-http")      : simula rede lenta entre serviços
+#   Catalog -> PostgreSQL (proxy "catalog-postgres")  : simula banco lento
+# Sem toxics ativos, o proxy só repassa o tráfego. Latência e falhas são ligadas pela API de controle
+# (http://127.0.0.1:8474), como descrito em docs/observability-scenarios.md (cenário 5).
+# Para voltar ao normal: docker compose up -d --remove-orphans
+
+services:
+  toxiproxy:
+    image: ghcr.io/shopify/toxiproxy:2.13.0
+    container_name: microcommerce-toxiproxy
+    command: ["-host=0.0.0.0", "-config=/config/toxiproxy.json"]
+    volumes:
+      - ./observability/chaos/toxiproxy.json:/config/toxiproxy.json:ro
+    ports:
+      - "127.0.0.1:8474:8474" # API de controle, só no localhost
+    deploy:
+      resources:
+        limits: { cpus: "0.25", memory: 64M }
+    networks: [microcommerce]
+    restart: unless-stopped
+
+  catalog-service:
+    environment:
+      ConnectionStrings__CatalogDb: "Host=toxiproxy;Port=5434;Database=${CATALOG_DB:-microcommerce_catalog};Username=${POSTGRES_USER:-microcommerce};Password=${POSTGRES_PASSWORD:-microcommerce}"
+    depends_on:
+      toxiproxy:
+        condition: service_started
+
+  order-service:
+    environment:
+      Services__Catalog__BaseUrl: "http://toxiproxy:8666/"
+    depends_on:
+      toxiproxy:
+        condition: service_started

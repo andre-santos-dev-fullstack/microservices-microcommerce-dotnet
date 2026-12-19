@@ -1,0 +1,14 @@
+[
+  {
+    "name": "catalog-http",
+    "listen": "0.0.0.0:8666",
+    "upstream": "catalog-service:8080",
+    "enabled": true
+  },
+  {
+    "name": "catalog-postgres",
+    "listen": "0.0.0.0:5434",
+    "upstream": "postgres:5432",
+    "enabled": true
+  }
+]
