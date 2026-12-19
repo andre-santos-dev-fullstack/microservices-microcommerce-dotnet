@@ -1,0 +1,72 @@
+# Data sources provisionados na inicialização do Grafana.
+# Os três estão ligados entre si: trace -> logs (Loki) e métricas (Prometheus); log -> trace (Tempo).
+# "$$" é o escape do provisionamento do Grafana para variáveis como ${__trace.traceId}.
+
+apiVersion: 1
+
+datasources:
+  - name: Prometheus
+    uid: prometheus
+    type: prometheus
+    access: proxy
+    url: http://prometheus:9090
+    isDefault: true
+    editable: false
+    jsonData:
+      timeInterval: 15s # igual ao scrape_interval
+
+  - name: Loki
+    uid: loki
+    type: loki
+    access: proxy
+    url: http://loki:3100
+    editable: false
+    jsonData:
+      maxLines: 1000
+      # trace_id chega como structured metadata (logs via OTLP): vira link para o trace no Tempo.
+      derivedFields:
+        - name: TraceID
+          matcherType: label
+          matcherRegex: trace_id
+          datasourceUid: tempo
+          url: "$${__value.raw}"
+          urlDisplayLabel: Ver trace no Tempo
+
+  - name: Tempo
+    uid: tempo
+    type: tempo
+    access: proxy
+    url: http://tempo:3200
+    editable: false
+    jsonData:
+      # Do span para os logs do mesmo trace, no mesmo serviço.
+      tracesToLogsV2:
+        datasourceUid: loki
+        spanStartTimeShift: "-5m"
+        spanEndTimeShift: "5m"
+        tags:
+          - key: service.name
+            value: service_name
+        customQuery: true
+        query: '{$${__tags}} | trace_id="$${__trace.traceId}"'
+      # Do span para as métricas HTTP do serviço (no Prometheus, service.name é o label "job").
+      tracesToMetrics:
+        datasourceUid: prometheus
+        spanStartTimeShift: "-10m"
+        spanEndTimeShift: "10m"
+        tags:
+          - key: service.name
+            value: job
+        queries:
+          - name: Requisições por segundo
+            query: "sum(rate(http_server_request_duration_seconds_count{$$__tags}[1m]))"
+          - name: Latência p95
+            query: "histogram_quantile(0.95, sum by (le) (rate(http_server_request_duration_seconds_bucket{$$__tags}[5m])))"
+      search:
+        hide: false
+      nodeGraph:
+        enabled: true
+      traceQuery:
+        timeShiftEnabled: true
+        spanStartTimeShift: "-1h"
+        spanEndTimeShift: "1h"

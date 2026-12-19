@@ -1,0 +1,2 @@
+# Sem alertas provisionados. Arquivo mantido para a pasta existir (o Grafana lê esta pasta na inicialização).
+apiVersion: 1
