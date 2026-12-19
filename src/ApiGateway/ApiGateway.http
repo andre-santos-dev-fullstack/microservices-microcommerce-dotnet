@@ -1,0 +1,43 @@
+# Todas as requisições passam pelo gateway (porta 5000).
+@gateway = http://localhost:5000
+# Substitua pelos ids retornados nas criações.
+@productId = 00000000-0000-0000-0000-000000000000
+@orderId = 00000000-0000-0000-0000-000000000000
+
+### Cadastrar produto (→ Catalog)
+POST {{gateway}}/api/products
+Content-Type: application/json
+
+{
+  "name": "Cadeira gamer",
+  "description": "Encosto reclinável",
+  "price": 1299.90,
+  "stockQuantity": 5
+}
+
+### Listar produtos (→ Catalog)
+GET {{gateway}}/api/products
+
+### Consultar disponibilidade (→ Catalog)
+GET {{gateway}}/api/products/{{productId}}/availability?quantity=2
+
+### Criar pedido (→ Order → Catalog via HTTP → RabbitMQ → Notification)
+# Sem X-Correlation-Id, o gateway gera um e devolve na resposta.
+POST {{gateway}}/api/orders
+Content-Type: application/json
+
+{
+  "customerEmail": "bruno@exemplo.com",
+  "items": [
+    { "productId": "{{productId}}", "quantity": 2 }
+  ]
+}
+
+### Consultar pedido (→ Order)
+GET {{gateway}}/api/orders/{{orderId}}
+
+### Cancelar pedido (→ Order)
+POST {{gateway}}/api/orders/{{orderId}}/cancel
+
+### Saúde do próprio gateway
+GET {{gateway}}/health

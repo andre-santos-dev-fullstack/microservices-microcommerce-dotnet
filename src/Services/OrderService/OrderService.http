@@ -1,0 +1,27 @@
+@baseUrl = http://localhost:5002
+# Use o id de um produto cadastrado no Catalog Service (http://localhost:5001).
+@productId = 00000000-0000-0000-0000-000000000000
+# Substitua pelo id retornado na criação do pedido.
+@orderId = 00000000-0000-0000-0000-000000000000
+
+### Criar pedido (o preço vem do Catalog, não do cliente)
+# X-Correlation-Id é opcional; sem ele, o serviço gera um. Ele segue no evento OrderCreated.
+POST {{baseUrl}}/api/orders
+Content-Type: application/json
+X-Correlation-Id: 3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e9f0a12
+
+{
+  "customerEmail": "ana@exemplo.com",
+  "items": [
+    { "productId": "{{productId}}", "quantity": 2 }
+  ]
+}
+
+### Listar pedidos (mais recentes primeiro)
+GET {{baseUrl}}/api/orders?page=1&pageSize=20
+
+### Consultar pedido por ID
+GET {{baseUrl}}/api/orders/{{orderId}}
+
+### Cancelar pedido
+POST {{baseUrl}}/api/orders/{{orderId}}/cancel

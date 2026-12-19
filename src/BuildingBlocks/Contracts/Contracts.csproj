@@ -1,0 +1,8 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Apenas contratos de integração (eventos). Sem regras de negócio, sem dependências. -->
+  <PropertyGroup>
+    <RootNamespace>MicroCommerce.Contracts</RootNamespace>
+  </PropertyGroup>
+
+</Project>

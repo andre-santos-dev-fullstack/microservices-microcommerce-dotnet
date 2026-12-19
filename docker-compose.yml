@@ -1,0 +1,155 @@
+# MicroCommerce Lite: ambiente completo.
+#   docker compose up -d --build
+# Variáveis opcionais em .env (veja .env.example); sem .env, valem os padrões abaixo.
+
+name: microcommerce
+
+x-dotnet-healthcheck: &dotnet-healthcheck
+  test: ["CMD", "curl", "-fsS", "http://localhost:8080/health"]
+  interval: 10s
+  timeout: 5s
+  retries: 5
+  start_period: 20s
+
+services:
+
+  # ---------- infraestrutura ----------
+
+  postgres:
+    image: postgres:17-alpine
+    container_name: microcommerce-postgres
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-microcommerce}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-microcommerce}
+      POSTGRES_DB: ${CATALOG_DB:-microcommerce_catalog}
+      ORDER_DB: ${ORDER_DB:-microcommerce_order}
+    ports:
+      - "${POSTGRES_PORT:-5433}:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./infrastructure/postgres/init-databases.sh:/docker-entrypoint-initdb.d/init-databases.sh:ro
+    healthcheck:
+      # Via TCP e no banco do Order: só fica saudável depois que o script de init terminou.
+      test: ["CMD-SHELL", "psql -h 127.0.0.1 -U $$POSTGRES_USER -d $$ORDER_DB -c 'SELECT 1' > /dev/null"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    networks: [microcommerce]
+    restart: unless-stopped
+
+  rabbitmq:
+    image: rabbitmq:4.1-management-alpine
+    container_name: microcommerce-rabbitmq
+    hostname: rabbitmq # nome do nó fixo, para os dados do volume continuarem válidos
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-microcommerce}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-microcommerce}
+    ports:
+      - "${RABBITMQ_PORT:-5672}:5672"
+      - "${RABBITMQ_MANAGEMENT_PORT:-15672}:15672"
+    volumes:
+      - rabbitmq-data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_connectivity"]
+      interval: 10s
+      timeout: 10s
+      retries: 10
+      start_period: 20s
+    networks: [microcommerce]
+    restart: unless-stopped
+
+  # ---------- serviços ----------
+
+  catalog-service:
+    build:
+      context: .
+      dockerfile: src/Services/CatalogService/Dockerfile
+    image: microcommerce/catalog-service:latest
+    container_name: microcommerce-catalog
+    environment:
+      ConnectionStrings__CatalogDb: "Host=postgres;Port=5432;Database=${CATALOG_DB:-microcommerce_catalog};Username=${POSTGRES_USER:-microcommerce};Password=${POSTGRES_PASSWORD:-microcommerce}"
+      Swagger__Enabled: "true"
+    ports:
+      - "${CATALOG_PORT:-5001}:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck: *dotnet-healthcheck
+    networks: [microcommerce]
+    restart: unless-stopped
+
+  order-service:
+    build:
+      context: .
+      dockerfile: src/Services/OrderService/Dockerfile
+    image: microcommerce/order-service:latest
+    container_name: microcommerce-order
+    environment:
+      ConnectionStrings__OrderDb: "Host=postgres;Port=5432;Database=${ORDER_DB:-microcommerce_order};Username=${POSTGRES_USER:-microcommerce};Password=${POSTGRES_PASSWORD:-microcommerce}"
+      Services__Catalog__BaseUrl: "http://catalog-service:8080/"
+      RabbitMQ__Host: rabbitmq
+      RabbitMQ__Username: ${RABBITMQ_USER:-microcommerce}
+      RabbitMQ__Password: ${RABBITMQ_PASSWORD:-microcommerce}
+      Swagger__Enabled: "true"
+    ports:
+      - "${ORDER_PORT:-5002}:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      catalog-service:
+        condition: service_healthy
+    healthcheck: *dotnet-healthcheck
+    networks: [microcommerce]
+    restart: unless-stopped
+
+  notification-service:
+    build:
+      context: .
+      dockerfile: src/Services/NotificationService/Dockerfile
+    image: microcommerce/notification-service:latest
+    container_name: microcommerce-notification
+    environment:
+      RabbitMQ__Host: rabbitmq
+      RabbitMQ__Username: ${RABBITMQ_USER:-microcommerce}
+      RabbitMQ__Password: ${RABBITMQ_PASSWORD:-microcommerce}
+    ports:
+      - "${NOTIFICATION_PORT:-5003}:8080"
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    healthcheck: *dotnet-healthcheck
+    networks: [microcommerce]
+    restart: unless-stopped
+
+  api-gateway:
+    build:
+      context: .
+      dockerfile: src/ApiGateway/Dockerfile
+    image: microcommerce/api-gateway:latest
+    container_name: microcommerce-gateway
+    environment:
+      ReverseProxy__Clusters__catalog__Destinations__primary__Address: "http://catalog-service:8080/"
+      ReverseProxy__Clusters__order__Destinations__primary__Address: "http://order-service:8080/"
+    ports:
+      - "${GATEWAY_PORT:-5000}:8080"
+    depends_on:
+      catalog-service:
+        condition: service_healthy
+      order-service:
+        condition: service_healthy
+    healthcheck: *dotnet-healthcheck
+    networks: [microcommerce]
+    restart: unless-stopped
+
+networks:
+  microcommerce:
+    name: microcommerce
+
+volumes:
+  postgres-data:
+    name: microcommerce-postgres-data
+  rabbitmq-data:
+    name: microcommerce-rabbitmq-data

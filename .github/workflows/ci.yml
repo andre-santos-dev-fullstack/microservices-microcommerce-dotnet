@@ -1,0 +1,35 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Restore
+        run: dotnet restore MicroCommerceLite.sln
+
+      - name: Build
+        run: dotnet build MicroCommerceLite.sln --no-restore -c Release
+
+      # Os testes não precisam de Docker: SQLite e o transporte em memória do MassTransit.
+      - name: Test
+        run: dotnet test MicroCommerceLite.sln --no-build -c Release
+
+  docker-build:
+    runs-on: ubuntu-latest
+    needs: build-and-test
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build das imagens
+        run: docker compose build

@@ -1,0 +1,44 @@
+@baseUrl = http://localhost:5001
+# Substitua pelo id retornado no POST.
+@productId = 00000000-0000-0000-0000-000000000000
+
+### Cadastrar produto
+POST {{baseUrl}}/api/products
+Content-Type: application/json
+
+{
+  "name": "Teclado mecânico",
+  "description": "Switch brown, ABNT2",
+  "price": 349.90,
+  "stockQuantity": 10
+}
+
+### Listar produtos (paginado)
+GET {{baseUrl}}/api/products?page=1&pageSize=20
+
+### Consultar produto por ID
+GET {{baseUrl}}/api/products/{{productId}}
+
+### Atualizar produto
+PUT {{baseUrl}}/api/products/{{productId}}
+Content-Type: application/json
+
+{
+  "name": "Teclado mecânico RGB",
+  "description": "Switch brown, ABNT2",
+  "price": 399.90
+}
+
+### Consultar disponibilidade de estoque
+GET {{baseUrl}}/api/products/{{productId}}/availability?quantity=3
+
+### Atualizar estoque
+PUT {{baseUrl}}/api/products/{{productId}}/stock
+Content-Type: application/json
+
+{
+  "quantity": 25
+}
+
+### Excluir produto
+DELETE {{baseUrl}}/api/products/{{productId}}
