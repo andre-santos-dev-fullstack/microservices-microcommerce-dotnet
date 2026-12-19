@@ -1,5 +1,5 @@
 using System.Diagnostics;
-using OrderService.Observability;
+using MicroCommerce.Observability;
 
 namespace OrderService.Tests.Infrastructure;
 

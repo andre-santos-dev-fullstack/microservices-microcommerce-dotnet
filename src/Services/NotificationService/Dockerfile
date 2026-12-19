@@ -9,8 +9,10 @@ WORKDIR /src
 COPY Directory.Build.props Directory.Packages.props ./
 COPY src/BuildingBlocks/Contracts/Contracts.csproj src/BuildingBlocks/Contracts/
 COPY src/Services/NotificationService/NotificationService.csproj src/Services/NotificationService/
+COPY src/BuildingBlocks/Observability/Observability.csproj src/BuildingBlocks/Observability/
 RUN dotnet restore src/Services/NotificationService/NotificationService.csproj
 
+COPY src/BuildingBlocks/Observability/ src/BuildingBlocks/Observability/
 COPY src/BuildingBlocks/Contracts/ src/BuildingBlocks/Contracts/
 COPY src/Services/NotificationService/ src/Services/NotificationService/
 RUN dotnet publish src/Services/NotificationService/NotificationService.csproj \

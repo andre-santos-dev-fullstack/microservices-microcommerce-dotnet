@@ -2,11 +2,16 @@ using CatalogService;
 using CatalogService.Api;
 using CatalogService.Application;
 using CatalogService.Infrastructure;
-using CatalogService.Observability;
+using MicroCommerce.Observability;
 
 var builder = WebApplication.CreateBuilder(args);
 
-builder.AddObservability();
+builder.AddObservability("catalog-service", observability =>
+{
+    observability.InstrumentNpgsql = true;
+    observability.Meters.Add(CatalogMetrics.MeterName);
+});
+builder.Services.AddSingleton<CatalogMetrics>();
 
 builder.Services.AddControllers();
 builder.Services.AddEndpointsApiExplorer();

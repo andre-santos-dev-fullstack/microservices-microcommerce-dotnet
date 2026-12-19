@@ -8,8 +8,10 @@ WORKDIR /src
 # Primeiro só os arquivos de projeto: o restore fica em cache enquanto as dependências não mudarem.
 COPY Directory.Build.props Directory.Packages.props ./
 COPY src/ApiGateway/ApiGateway.csproj src/ApiGateway/
+COPY src/BuildingBlocks/Observability/Observability.csproj src/BuildingBlocks/Observability/
 RUN dotnet restore src/ApiGateway/ApiGateway.csproj
 
+COPY src/BuildingBlocks/Observability/ src/BuildingBlocks/Observability/
 COPY src/ApiGateway/ src/ApiGateway/
 RUN dotnet publish src/ApiGateway/ApiGateway.csproj \
     -c Release -o /app/publish --no-restore -p:UseAppHost=false

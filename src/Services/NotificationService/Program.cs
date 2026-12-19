@@ -1,12 +1,18 @@
+using MicroCommerce.Observability;
 using NotificationService;
 using NotificationService.Email;
 using NotificationService.Messaging;
 using NotificationService.Notifications;
-using NotificationService.Observability;
 
 var builder = WebApplication.CreateBuilder(args);
 
-builder.AddObservability();
+builder.AddObservability("notification-service", observability =>
+{
+    observability.InstrumentMassTransit = true; // consumo, retry e falhas por fila
+    observability.ActivitySources.Add(NotificationTelemetry.ActivitySourceName);
+    observability.Meters.Add(NotificationMetrics.MeterName);
+});
+builder.Services.AddSingleton<NotificationMetrics>();
 
 builder.Services.AddHealthChecks();
 builder.Services.AddSingleton<INotificationStore, InMemoryNotificationStore>();

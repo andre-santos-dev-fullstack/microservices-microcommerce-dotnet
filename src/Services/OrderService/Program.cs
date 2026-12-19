@@ -1,12 +1,21 @@
+using MicroCommerce.Observability;
 using OrderService;
 using OrderService.Api;
 using OrderService.Application;
 using OrderService.Infrastructure;
-using OrderService.Observability;
 
 var builder = WebApplication.CreateBuilder(args);
 
-builder.AddObservability();
+builder.AddObservability("order-service", observability =>
+{
+    observability.InstrumentOutgoingHttp = true; // chamadas ao Catalog
+    observability.InstrumentNpgsql = true;
+    observability.InstrumentMassTransit = true;  // publicação pelo outbox
+    observability.ActivitySources.Add(OrderTelemetry.ActivitySourceName);
+    observability.Meters.Add(OrderMetrics.MeterName);
+    observability.Meters.Add("Polly"); // tentativas, timeouts e circuit breaker da chamada ao Catalog
+});
+builder.Services.AddSingleton<OrderMetrics>();
 
 builder.Services.AddControllers();
 builder.Services.AddEndpointsApiExplorer();

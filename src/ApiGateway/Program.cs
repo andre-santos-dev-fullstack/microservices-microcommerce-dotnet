@@ -1,9 +1,12 @@
 using ApiGateway;
+using MicroCommerce.Observability;
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 
 var builder = WebApplication.CreateBuilder(args);
 
-builder.AddObservability();
+// O encaminhamento do YARP usa o HttpClient do .NET: a instrumentação de saída gera o span da chamada
+// ao serviço de destino e propaga o traceparent.
+builder.AddObservability("api-gateway", observability => observability.InstrumentOutgoingHttp = true);
 
 // CORS centralizado: só o gateway é exposto ao navegador; os serviços internos não precisam de política própria.
 var allowedOrigins = builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>() ?? [];

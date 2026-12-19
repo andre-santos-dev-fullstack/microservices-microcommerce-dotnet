@@ -1,7 +1,7 @@
 using System.Diagnostics;
 using OpenTelemetry;
 
-namespace OrderService.Observability;
+namespace MicroCommerce.Observability;
 
 /// <summary>
 /// Descarta spans do Npgsql que iniciariam um trace próprio, ou seja, consultas sem operação pai.
@@ -12,7 +12,7 @@ namespace OrderService.Observability;
 /// os traces que importam. Consultas feitas dentro de uma requisição ou de um consumo têm pai e são
 /// mantidas. As métricas do banco não são afetadas.
 /// </remarks>
-internal sealed class DropOrphanDatabaseSpansProcessor : BaseProcessor<Activity>
+public sealed class DropOrphanDatabaseSpansProcessor : BaseProcessor<Activity>
 {
     public const string NpgsqlSourceName = "Npgsql";
 

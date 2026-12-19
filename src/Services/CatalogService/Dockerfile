@@ -8,8 +8,10 @@ WORKDIR /src
 # Primeiro só os arquivos de projeto: o restore fica em cache enquanto as dependências não mudarem.
 COPY Directory.Build.props Directory.Packages.props ./
 COPY src/Services/CatalogService/CatalogService.csproj src/Services/CatalogService/
+COPY src/BuildingBlocks/Observability/Observability.csproj src/BuildingBlocks/Observability/
 RUN dotnet restore src/Services/CatalogService/CatalogService.csproj
 
+COPY src/BuildingBlocks/Observability/ src/BuildingBlocks/Observability/
 COPY src/Services/CatalogService/ src/Services/CatalogService/
 RUN dotnet publish src/Services/CatalogService/CatalogService.csproj \
     -c Release -o /app/publish --no-restore -p:UseAppHost=false
