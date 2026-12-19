@@ -1,0 +1,71 @@
+# OpenTelemetry Collector: ponto único de entrada da telemetria.
+# Os serviços enviam traces, métricas e logs por OTLP; o Collector encaminha cada sinal ao seu backend:
+#   métricas -> Prometheus (que coleta deste Collector), logs -> Loki, traces -> Tempo.
+# Trocar ou acrescentar um backend muda só este arquivo, nunca os serviços.
+
+receivers:
+  otlp:
+    protocols:
+      grpc:
+        endpoint: 0.0.0.0:4317
+      http:
+        endpoint: 0.0.0.0:4318
+
+  # Saúde dos serviços medida de fora, pela readiness: gera httpcheck.status (1 = respondeu 2xx).
+  httpcheck:
+    collection_interval: 15s
+    targets:
+      - endpoint: http://api-gateway:8080/health/ready
+      - endpoint: http://catalog-service:8080/health/ready
+      - endpoint: http://order-service:8080/health/ready
+      - endpoint: http://notification-service:8080/health/ready
+
+processors:
+  # Protege o Collector de picos: recusa dados antes de estourar o limite de memória do container.
+  memory_limiter:
+    check_interval: 1s
+    limit_percentage: 80
+    spike_limit_percentage: 20
+  batch:
+    timeout: 5s
+
+exporters:
+  # Exposto para o Prometheus coletar (pull). service.name vira o label "job".
+  prometheus:
+    endpoint: 0.0.0.0:8889
+
+  # Loki 3 recebe OTLP nativo; o exporter acrescenta /v1/logs.
+  otlphttp/loki:
+    endpoint: http://loki:3100/otlp
+
+  otlp/tempo:
+    endpoint: tempo:4317
+    tls:
+      insecure: true # rede interna do Compose
+
+service:
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [memory_limiter, batch]
+      exporters: [otlp/tempo]
+    metrics:
+      receivers: [otlp, httpcheck]
+      processors: [memory_limiter, batch]
+      exporters: [prometheus]
+    logs:
+      receivers: [otlp]
+      processors: [memory_limiter, batch]
+      exporters: [otlphttp/loki]
+
+  # Métricas do próprio Collector (dados recebidos, recusados, exportados), coletadas pelo Prometheus.
+  telemetry:
+    logs:
+      level: warn
+    metrics:
+      readers:
+        - pull:
+            exporter:
+              prometheus:
+                host: 0.0.0.0
+                port: 8888

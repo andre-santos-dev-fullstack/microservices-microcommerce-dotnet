@@ -1,4 +1,4 @@
-# MicroCommerce Lite: ambiente completo.
+# MicroCommerce Lite: ambiente completo, com observabilidade.
 #   docker compose up -d --build
 # Variáveis opcionais em .env (veja .env.example); sem .env, valem os padrões abaixo.
 
@@ -12,6 +12,12 @@ x-dotnet-healthcheck: &dotnet-healthcheck
   timeout: 5s
   retries: 5
   start_period: 20s
+
+# Telemetria de todos os serviços .NET: OTLP para o Collector, métricas exportadas a cada 15 s
+# (o padrão do SDK é 60 s, lento demais para acompanhar os dashboards).
+x-otel-env: &otel-env
+  OpenTelemetry__OtlpEndpoint: "http://otel-collector:4317"
+  OTEL_METRIC_EXPORT_INTERVAL: "15000"
 
 services:
 
@@ -50,6 +56,7 @@ services:
     ports:
       - "${RABBITMQ_PORT:-5672}:5672"
       - "${RABBITMQ_MANAGEMENT_PORT:-15672}:15672"
+      # 15692 (métricas do plugin rabbitmq_prometheus) fica só na rede interna, para o Prometheus.
     volumes:
       - rabbitmq-data:/var/lib/rabbitmq
     healthcheck:
@@ -70,6 +77,7 @@ services:
     image: microcommerce/catalog-service:latest
     container_name: microcommerce-catalog
     environment:
+      <<: *otel-env
       ConnectionStrings__CatalogDb: "Host=postgres;Port=5432;Database=${CATALOG_DB:-microcommerce_catalog};Username=${POSTGRES_USER:-microcommerce};Password=${POSTGRES_PASSWORD:-microcommerce}"
       Swagger__Enabled: "true"
     ports:
@@ -77,6 +85,8 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      otel-collector:
+        condition: service_started
     healthcheck: *dotnet-healthcheck
     networks: [microcommerce]
     restart: unless-stopped
@@ -88,6 +98,7 @@ services:
     image: microcommerce/order-service:latest
     container_name: microcommerce-order
     environment:
+      <<: *otel-env
       ConnectionStrings__OrderDb: "Host=postgres;Port=5432;Database=${ORDER_DB:-microcommerce_order};Username=${POSTGRES_USER:-microcommerce};Password=${POSTGRES_PASSWORD:-microcommerce}"
       Services__Catalog__BaseUrl: "http://catalog-service:8080/"
       RabbitMQ__Host: rabbitmq
@@ -103,6 +114,8 @@ services:
         condition: service_healthy
       catalog-service:
         condition: service_healthy
+      otel-collector:
+        condition: service_started
     healthcheck: *dotnet-healthcheck
     networks: [microcommerce]
     restart: unless-stopped
@@ -114,6 +127,7 @@ services:
     image: microcommerce/notification-service:latest
     container_name: microcommerce-notification
     environment:
+      <<: *otel-env
       RabbitMQ__Host: rabbitmq
       RabbitMQ__Username: ${RABBITMQ_USER:-microcommerce}
       RabbitMQ__Password: ${RABBITMQ_PASSWORD:-microcommerce}
@@ -122,6 +136,8 @@ services:
     depends_on:
       rabbitmq:
         condition: service_healthy
+      otel-collector:
+        condition: service_started
     healthcheck: *dotnet-healthcheck
     networks: [microcommerce]
     restart: unless-stopped
@@ -133,6 +149,7 @@ services:
     image: microcommerce/api-gateway:latest
     container_name: microcommerce-gateway
     environment:
+      <<: *otel-env
       ReverseProxy__Clusters__catalog__Destinations__primary__Address: "http://catalog-service:8080/"
       ReverseProxy__Clusters__order__Destinations__primary__Address: "http://order-service:8080/"
     ports:
@@ -142,7 +159,115 @@ services:
         condition: service_healthy
       order-service:
         condition: service_healthy
+      otel-collector:
+        condition: service_started
     healthcheck: *dotnet-healthcheck
+    networks: [microcommerce]
+    restart: unless-stopped
+
+  # ---------- observabilidade ----------
+  # Tempo, Loki e o Collector usam imagens mínimas (sem shell nem curl): em vez de health check do
+  # Docker, o Prometheus coleta o /metrics de cada um, e a métrica "up" mostra se estão no ar.
+
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.166.0
+    container_name: microcommerce-otel-collector
+    command: ["--config=/etc/otelcol-contrib/config.yaml"]
+    volumes:
+      - ./observability/otel-collector/config.yaml:/etc/otelcol-contrib/config.yaml:ro
+    ports:
+      # Só no localhost: permite que serviços rodando com "dotnet run" também enviem telemetria.
+      - "127.0.0.1:4317:4317"
+      - "127.0.0.1:4318:4318"
+    depends_on:
+      - loki
+      - tempo
+    deploy:
+      resources:
+        limits: { cpus: "0.5", memory: 256M }
+    networks: [microcommerce]
+    restart: unless-stopped
+
+  prometheus:
+    image: prom/prometheus:v3.16.0
+    container_name: microcommerce-prometheus
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.path=/prometheus"
+      - "--storage.tsdb.retention.time=7d"
+    volumes:
+      - ./observability/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    ports:
+      - "${PROMETHEUS_PORT:-9090}:9090"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:9090/-/ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    deploy:
+      resources:
+        limits: { cpus: "0.5", memory: 512M }
+    networks: [microcommerce]
+    restart: unless-stopped
+
+  loki:
+    image: grafana/loki:3.7.11
+    container_name: microcommerce-loki
+    command: ["-config.file=/etc/loki/config.yaml"]
+    volumes:
+      - ./observability/loki/config.yaml:/etc/loki/config.yaml:ro
+      - loki-data:/loki
+    deploy:
+      resources:
+        limits: { cpus: "0.5", memory: 512M }
+    networks: [microcommerce]
+    restart: unless-stopped
+
+  tempo:
+    image: grafana/tempo:3.1.1
+    container_name: microcommerce-tempo
+    command: ["-config.file=/etc/tempo/config.yaml"]
+    volumes:
+      - ./observability/tempo/config.yaml:/etc/tempo/config.yaml:ro
+      - tempo-data:/var/tempo
+    deploy:
+      resources:
+        limits: { cpus: "0.5", memory: 512M }
+    networks: [microcommerce]
+    restart: unless-stopped
+
+  grafana:
+    image: grafana/grafana:13.3.2
+    container_name: microcommerce-grafana
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-microcommerce}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      # Sem envio de estatísticas de uso nem verificação de atualizações.
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+    volumes:
+      - ./observability/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./observability/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    ports:
+      - "${GRAFANA_PORT:-3000}:3000"
+    depends_on:
+      - prometheus
+      - loki
+      - tempo
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:3000/api/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    deploy:
+      resources:
+        # Grafana já usa ~380 MiB sem dashboards abertos: 768M dá margem para as consultas dos painéis.
+        limits: { cpus: "0.5", memory: 768M }
     networks: [microcommerce]
     restart: unless-stopped
 
@@ -155,3 +280,11 @@ volumes:
     name: microcommerce-postgres-data
   rabbitmq-data:
     name: microcommerce-rabbitmq-data
+  prometheus-data:
+    name: microcommerce-prometheus-data
+  loki-data:
+    name: microcommerce-loki-data
+  tempo-data:
+    name: microcommerce-tempo-data
+  grafana-data:
+    name: microcommerce-grafana-data

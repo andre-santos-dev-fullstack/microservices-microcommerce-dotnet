@@ -1,0 +1,42 @@
+# Prometheus: coleta e armazena métricas.
+# As métricas dos serviços chegam pelo OpenTelemetry Collector (job "otel-collector");
+# as do RabbitMQ vêm direto do plugin rabbitmq_prometheus.
+
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+scrape_configs:
+  # Métricas dos serviços (OTLP -> Collector). honor_labels mantém job = service.name de cada serviço.
+  - job_name: otel-collector
+    honor_labels: true
+    static_configs:
+      - targets: ["otel-collector:8889"]
+
+  # Saúde da própria stack de observabilidade (o "up" de cada alvo).
+  - job_name: otel-collector-internal
+    static_configs:
+      - targets: ["otel-collector:8888"]
+
+  - job_name: tempo
+    static_configs:
+      - targets: ["tempo:3200"]
+
+  - job_name: loki
+    static_configs:
+      - targets: ["loki:3100"]
+
+  - job_name: grafana
+    static_configs:
+      - targets: ["grafana:3000"]
+
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]
+
+  # RabbitMQ: plugin rabbitmq_prometheus (já habilitado na imagem). /metrics/per-object traz os
+  # números por fila (mensagens prontas, não confirmadas, consumidores), necessários no dashboard.
+  - job_name: rabbitmq
+    metrics_path: /metrics/per-object
+    static_configs:
+      - targets: ["rabbitmq:15692"]
